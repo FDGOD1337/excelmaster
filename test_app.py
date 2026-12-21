@@ -103,6 +103,15 @@ class Integration(unittest.TestCase):
         cell = load_workbook(self.out)["Каталог"]["B2"]
         self.assertEqual((cell.value, cell.data_type), (0, "n"))
 
+    def test_comma_inside_header(self):
+        for sep in (";", "\t"):
+            with self.subTest(separator=sep):
+                self.b.write_text(f"SKU{sep}Price{sep}Name, description\n"
+                                  f"X{sep}12,50{sep}Cable, 3m\n", encoding="utf-8")
+                result = run(self.a, self.b, self.out)
+                self.assertEqual(result.catalog[0][1], Decimal("12.50"))
+                self.out.unlink()
+
     def test_no_overwrite(self):
         self.out.write_bytes(b"old")
         with self.assertRaises(FileExistsError):

@@ -8,16 +8,33 @@ from zipfile import BadZipFile
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException, IllegalCharacterError
 
-from reconcile import parse_table, reconcile
+from reconcile import PRICE, SKU, parse_table, reconcile
 from report import export
+
+
+def csv_separator(stream):
+    """Find the delimiter that separates both required headers."""
+    matches = []
+    for separator in (";", ",", "\t"):
+        stream.seek(0)
+        rows = csv.reader(stream, delimiter=separator, strict=True)
+        try:
+            header = next(rows, [])
+        except csv.Error:
+            continue
+        keys = {field.strip().casefold() for field in header}
+        if keys & SKU and keys & PRICE:
+            matches.append(separator)
+    stream.seek(0)
+    if len(matches) != 1:
+        raise ValueError("Не удалось определить разделитель CSV. Проверьте заголовки SKU и Price")
+    return matches[0]
 
 
 def read(path):
     if path.suffix.lower() == ".csv":
         with path.open(encoding="utf-8-sig", newline="") as stream:
-            header = stream.readline()
-            stream.seek(0)
-            delimiter = csv.Sniffer().sniff(header, delimiters=";,\t").delimiter
+            delimiter = csv_separator(stream)
             yield from csv.reader(stream, delimiter=delimiter, strict=True)
     elif path.suffix.lower() == ".xlsx":
         book = load_workbook(path, read_only=True, keep_links=False)

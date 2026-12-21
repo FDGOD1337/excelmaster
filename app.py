@@ -1,0 +1,69 @@
+"""Local CLI for updating a flat catalog and auditing supplier prices."""
+import argparse
+import csv
+from contextlib import closing
+from pathlib import Path
+from zipfile import BadZipFile
+
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException, IllegalCharacterError
+
+from reconcile import parse_table, reconcile
+from report import export
+
+
+def read(path):
+    if path.suffix.lower() == ".csv":
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            header = stream.readline()
+            stream.seek(0)
+            delimiter = csv.Sniffer().sniff(header, delimiters=";,\t").delimiter
+            yield from csv.reader(stream, delimiter=delimiter, strict=True)
+    elif path.suffix.lower() == ".xlsx":
+        book = load_workbook(path, read_only=True, keep_links=False)
+        try:
+            if len(book.worksheets) != 1:
+                raise ValueError(f"{path.name} — нужен один лист")
+            for cells in book.worksheets[0].rows:
+                for c in cells:
+                    if c.data_type in ("f", "e"):
+                        raise ValueError(f"{path.name} — формула или ошибка в {c.coordinate}. "
+                                         "Вставьте только значения")
+                yield tuple(c.value for c in cells)
+        finally:
+            book.close()
+    else:
+        raise ValueError(f"{path.name} — поддерживаются только CSV и XLSX")
+
+
+def run(old, new, output):
+    if output.suffix.lower() != ".xlsx":
+        raise ValueError("Укажите выходной файл с расширением .xlsx")
+    if old.samefile(new):
+        raise ValueError("Для сверки нужны два разных файла")
+    with closing(read(old)) as records:
+        catalog = parse_table("Каталог", records)
+    with closing(read(new)) as records:
+        supplier = parse_table("Поставщик", records)
+    result = reconcile(catalog, supplier)
+    export(output, old.name, new.name, catalog, supplier, result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Сверка каталога с ценами поставщика")
+    parser.add_argument("catalog", type=Path)
+    parser.add_argument("supplier", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    try:
+        result = run(args.catalog, args.supplier, args.output)
+    except (OSError, ValueError, csv.Error, BadZipFile, InvalidFileException,
+            IllegalCharacterError, KeyError) as error:
+        parser.error(str(error))
+    count = sum(c.status in ("Рост", "Снижение") for c in result.changes)
+    print(f"Обновлено цен — {count}. Строк на проверку — {len(result.issues)}.")
+
+
+if __name__ == "__main__":
+    main()

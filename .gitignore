@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+*.xlsx
+*.csv
+!demo/*.csv
+!demo/*.xlsx
+~$*

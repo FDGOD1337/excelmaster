@@ -62,7 +62,11 @@ def main():
             IllegalCharacterError, KeyError) as error:
         parser.error(str(error))
     count = sum(c.status in ("Рост", "Снижение") for c in result.changes)
-    print(f"Обновлено цен — {count}. Строк на проверку — {len(result.issues)}.")
+    try:
+        print(f"Обновлено цен — {count}. Строк на проверку — {len(result.issues)}.")
+    except UnicodeEncodeError:
+        # Some redirected Windows consoles cannot represent Cyrillic.
+        print(f"Updated prices: {count}. Rows to review: {len(result.issues)}.")
 
 
 if __name__ == "__main__":

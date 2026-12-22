@@ -1,0 +1,77 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Validate version
+        id: version
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected MAJOR.MINOR.PATCH' }
+          "value=$v" >> $env:GITHUB_OUTPUT
+      - name: Install build dependencies
+        run: python -m pip install "pyinstaller>=6.16,<7" -r requirements.txt
+      - run: python -m unittest -v
+      - name: Build Windows x64 executable
+        run: python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --name ExcelMaster desktop.py
+      - name: Run the packaged app on temporary data
+        run: |
+          python -c "import subprocess; subprocess.run(['dist/ExcelMaster.exe', '--self-test'], check=True, timeout=100)"
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path self-test-error.txt) { Get-Content self-test-error.txt }
+            throw 'Frozen self-test failed'
+          }
+          $hash = (Get-FileHash dist/ExcelMaster.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  ExcelMaster.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/ExcelMaster.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Verify and publish the tested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          gh release create "v$VERSION" ExcelMaster.exe SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "ExcelMaster $VERSION · Windows x64" \
+            --notes 'Скачайте **ExcelMaster.exe** в разделе Assets и запустите двойным кликом. Python и установка программы не требуются.
+
+          Выберите каталог, прайс поставщика и имя нового отчёта XLSX. Входные таблицы должны содержать артикул и цену.
+
+          Сборка для 64-разрядной Windows. Файл без цифровой подписи. Контрольная сумма SHA-256 находится в SHA256SUMS.txt.'

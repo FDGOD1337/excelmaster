@@ -1,5 +1,25 @@
 # ExcelMaster · сверка прайсов по артикулу
 
+**[Скачать ExcelMaster.exe для Windows x64](https://github.com/FDGOD1337/excelmaster/releases/latest/download/ExcelMaster.exe)** · [Релиз и SHA-256](https://github.com/FDGOD1337/excelmaster/releases/latest)
+
+Запустите файл двойным кликом. Устанавливать Python не нужно. Выберите каталог, прайс поставщика и имя нового отчёта XLSX. Входные таблицы должны содержать артикул и цену.
+
+<details>
+<summary>Сборка из исходников и проверка версии</summary>
+
+В виртуальном окружении Windows с Python 3.12 выполните команды из корня проекта.
+
+```powershell
+python -m pip install "pyinstaller>=6.16,<7" -r requirements.txt
+python -m unittest -v
+python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --name ExcelMaster desktop.py
+Start-Process -Wait -PassThru .\dist\ExcelMaster.exe -ArgumentList '--self-test'
+```
+
+Собранный файл находится в папке dist. Успешная самопроверка возвращает код 0. При изменении VERSION в main [GitHub Actions](.github/workflows/windows.yml) собирает и проверяет EXE перед публикацией. Файл без цифровой подписи. Для сверки с SHA256SUMS.txt выполните в папке загрузки `Get-FileHash .\ExcelMaster.exe -Algorithm SHA256`.
+
+</details>
+
 Поставщик прислал новые цены. Какие товары подорожали, что исчезло из прайса и какие строки стоит проверить перед обновлением каталога?
 
 ExcelMaster собирает новый файл Excel. Цены меняются только при однозначном совпадении артикула. Исходные файлы остаются на месте.

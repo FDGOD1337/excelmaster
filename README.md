@@ -2,9 +2,22 @@
 
 **[Скачать ExcelMaster.exe для Windows x64](https://github.com/FDGOD1337/excelmaster/releases/latest/download/ExcelMaster.exe)** · [Релиз и SHA-256](https://github.com/FDGOD1337/excelmaster/releases/latest)
 
-Запустите файл двойным кликом. Устанавливать Python не нужно. Выберите каталог, прайс поставщика и имя нового отчёта XLSX. Входные таблицы должны содержать артикул и цену.
+Перетащите каталог и прайс поставщика в поля слева. Сравните цены и откройте вкладку «На проверку» для дублей и ошибок. Укажите новый файл XLSX и нажмите «Сохранить отчёт». В отчёт попадут данные последнего предпросмотра. Если вы изменили исходные таблицы, сначала обновите просмотр.
 
-Нажмите **«Проверить на примере»** и выберите папку. Программа создаст внутри неё отдельную папку для этого запуска. Нажмите «Открыть результат», чтобы увидеть каталог, прайс поставщика и отчёт report.xlsx.
+Для пробного запуска нажмите **«Проверить на примере»** и выберите папку. Программа создаст внутри неё отдельную папку с тестовыми файлами. Сначала откроется предпросмотр. Для записи результата нажмите основную кнопку слева.
+
+![Светлая тема](docs/light.png)
+
+[Тёмная тема](docs/dark.png) · [Интерфейс на PySide6](desktop.py) · [Библиотеки Qt](QT-NOTICES.txt)
+
+Для переключения темы нажмите кнопку в правом верхнем углу. Выбор сохранится после закрытия программы.
+
+Для запуска окна из исходников на Python 3.12 выполните команды в папке проекта.
+
+```powershell
+python -m pip install -r requirements-desktop.txt
+python desktop.py
+```
 
 <details>
 <summary>Сборка из исходников и проверка версии</summary>
@@ -12,10 +25,10 @@
 В виртуальном окружении Windows с Python 3.12 выполните команды из корня проекта.
 
 ```powershell
-python -m pip install "pyinstaller>=6.16,<7" -r requirements.txt
+python -m pip install "pyinstaller>=6.16,<7" -r requirements-desktop.txt
 python -m unittest -v
 python windows_version.py
-python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --add-data "demo/catalog.xlsx:demo" --add-data "demo/supplier.csv:demo" --icon assets/app.ico --add-data "assets/app.ico:assets" --version-file build/version.txt --name ExcelMaster desktop.py
+python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --add-data "demo/catalog.xlsx:demo" --add-data "demo/supplier.csv:demo" --add-data "QT-NOTICES.txt:." --icon assets/app.ico --add-data "assets/app.ico:assets" --version-file build/version.txt --name ExcelMaster desktop.py
 Start-Process -Wait -PassThru .\dist\ExcelMaster.exe -ArgumentList '--self-test'
 ```
 

@@ -1,221 +1,150 @@
-"""Desktop entry point, shared with the command-line processing engine."""
-import os
-import sys
-import tempfile
-import tkinter as tk
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+"""Compare both price lists in memory, then write the reviewed workbook."""
 
-from app import run
+from contextlib import closing
+from shutil import copyfile
 
-NAME = "ExcelMaster"
-HELP = "Сверка двух прайсов по артикулу. В каждом файле нужны столбцы Артикул и Цена или SKU и Price."
-ACTION = "Сверить цены"
-FIELDS = [
-    ("old", "Исходный каталог", "*.xlsx *.csv", ""),
-    ("new", "Новый прайс поставщика", "*.xlsx *.csv", ""),
-    ("out", "Новый отчёт Excel", "save", ""),
-]
+from app import read
+from reconcile import parse_table, reconcile
+from report import export
+from ui import ROOT, Grid, box, button, launch
+from workspace_ui import Workspace, exercise
 
 
-def process_files(values):
-    output = Path(values["out"])
-    if output.exists():
-        raise FileExistsError("Отчёт с таким именем уже есть. Выберите новое имя.")
-    result = run(Path(values["old"]), Path(values["new"]), output)
-    count = sum(row.status in ("Рост", "Снижение") for row in result.changes)
-    return f"Обновлено цен — {count}. Строк на проверку — {len(result.issues)}.", output
+def price(row):
+    return (
+        "—"
+        if not row
+        else f"{row.price:,.2f}".replace(",", " ").replace(".", ",").removesuffix(",00")
+    )
 
 
-def run_demo(parent):
-    """Use only the bundled samples and keep each run in its own directory."""
-    from shutil import copyfile
+class Window(Workspace):
+    name, title = "ExcelMaster", "Сверка прайсов"
+    accents = (
+        "#08795D",
+        "#05634C",
+        "#E4F6EF",
+        "#FFFFFF",
+        "#54DCB1",
+        "#85E7C5",
+        "#163D36",
+        "#09271D",
+    )
+    fields = [
+        ("old", "Каталог магазина", "*.xlsx *.csv", "Выбрать XLSX или CSV", "grid"),
+        ("new", "Прайс поставщика", "*.xlsx *.csv", "Выбрать XLSX или CSV", "grid"),
+        ("out", "Новый отчёт", "save", "Сохранить как XLSX", "save"),
+    ]
+    form_title, preview_title = "Файлы", "Изменения цен"
+    help_text = "Перетащите файлы в поля ниже или выберите их на компьютере."
+    empty_title = "Добавьте две таблицы"
+    empty_text = "Для сверки нужны столбцы «Артикул» и «Цена» или SKU и Price. Здесь появятся изменения и спорные строки."
+    action, action_icon, preview_icon = "Сохранить отчёт", "save", "grid"
 
-    folder = Path(tempfile.mkdtemp(prefix=NAME + "-", dir=parent))
-    samples = Path(__file__).resolve().parent / "demo"
-    for filename in ('catalog.xlsx', 'supplier.csv'):
-        copyfile(samples / filename, folder / filename)
-    message, _ = process_files({
-        "old": folder / "catalog.xlsx",
-        "new": folder / "supplier.csv",
-        "out": folder / "report.xlsx",
-    })
-    return message + " Пример сохранён в " + str(folder), folder
+    def build_preview(self, layout):
+        self.metrics(layout, ["Изменено цен", "Новых товаров", "Строк на проверку"])
+        tabs, row = box(True, gap=6)
+        self.tabs = []
+        for i, text in enumerate(("Сверка", "На проверку")):
+            tab = button(text, lambda i=i: self.display(i), "tab")
+            tab.setCheckable(True)
+            self.tabs.append(tab)
+            row.addWidget(tab)
+        row.addStretch()
+        layout.addWidget(tabs)
+        self.table = Grid()
+        layout.addWidget(self.table, 1)
+
+    def render(self):
+        result = self.preview[2]
+        self.set_stats(
+            sum(c.status in ("Рост", "Снижение") for c in result.changes),
+            sum(c.status == "Новый" for c in result.changes),
+            len(result.issues),
+        )
+        self.display(0 if result.changes else 1)
+
+    def display(self, index):
+        for i, tab in enumerate(self.tabs):
+            tab.setChecked(index == i)
+        result = self.preview[2]
+        if index == 0:
+            colors = {"Рост": "warn", "Снижение": "ok", "Новый": "info", "Нет в прайсе": "bad"}
+            rows = [
+                (
+                    c.sku,
+                    price(c.before),
+                    price(c.after),
+                    (
+                        f"{c.delta:+,.2f}".replace(",", " ").replace(".", ",").removesuffix(",00")
+                        if c.delta
+                        else "—"
+                    ),
+                    (c.status, colors.get(c.status, "neutral")),
+                )
+                for c in result.changes
+            ]
+            self.table.fill(
+                ["Артикул", "Было, ₽", "Стало, ₽", "Разница, ₽", "Статус"],
+                rows,
+                [0, 90, 90, 103, 131],
+                (1, 2, 3),
+            )
+        else:
+            rows = [
+                (
+                    p.row.sku or "—",
+                    p.source,
+                    p.row.number,
+                    str(p.raw_price if p.raw_price is not None else "—"),
+                    p.reason,
+                )
+                for p in result.issues
+            ]
+            self.table.fill(
+                ["Артикул", "Источник", "Строка", "Цена", "Причина"], rows, [95, 108, 72, 90, 0]
+            )
+
+    @staticmethod
+    def samples(folder):
+        for name in ("catalog.xlsx", "supplier.csv"):
+            copyfile(ROOT / "demo" / name, folder / name)
+        return dict(
+            old=folder / "catalog.xlsx", new=folder / "supplier.csv", out=folder / "report.xlsx"
+        )
+
+    @staticmethod
+    def execute(v, preview, write, progress):
+        if write:
+            if v["out"].suffix.lower() != ".xlsx" or v["out"].exists():
+                raise ValueError("Укажите новое имя отчёта с расширением .xlsx.")
+            export(v["out"], v["old"].name, v["new"].name, *preview)
+            return preview, v["out"], "Отчёт сохранён. Исходные таблицы не изменены."
+        if v["old"].samefile(v["new"]):
+            raise ValueError("Выберите два разных файла.")
+        with closing(read(v["old"])) as rows:
+            old = parse_table("Каталог", rows)
+        progress(40)
+        with closing(read(v["new"])) as rows:
+            new = parse_table("Поставщик", rows)
+        progress(80)
+        result = reconcile(old, new)
+        return (old, new, result), None, "Отчёт будет сохранён по данным предпросмотра."
 
 
-def check_example(folder):
+def verify(win):
     from openpyxl import load_workbook
 
-    old, new = folder / "старый.csv", folder / "новый.csv"
-    old.write_text("Артикул;Цена\n007;42\n", encoding="utf-8")
-    new.write_text("SKU;Price;Name, description\n007;51,25;Микрофон\n", encoding="utf-8")
-    _, out = process_files(dict(old=old, new=new, out=folder / "отчёт.xlsx"))
-    wb = load_workbook(out)
-    assert wb["Каталог"]["B2"].value == 51.25
-    assert wb["Каталог"]["A2"].value == "007"
-    wb.close()
-
-
-class Window:
-    def __init__(self, root):
-        self.root = root
-        self.busy = False
-        self.result = None
-        self.entries = {}
-        self.widgets = []
-        self.worker = ThreadPoolExecutor(max_workers=1)
-        if os.name == "nt":
-            root.iconbitmap(default=str(Path(__file__).resolve().parent / "assets" / "app.ico"))
-        root.title(NAME)
-        root.minsize(560, 360)
-        root.protocol("WM_DELETE_WINDOW", self.close)
-        box = ttk.Frame(root, padding=22)
-        box.pack(fill="both", expand=True)
-        box.columnconfigure(0, weight=1)
-        ttk.Label(box, text=NAME, font=("Segoe UI", 19, "bold")).grid(sticky="w")
-        ttk.Label(box, text=HELP, wraplength=510).grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(6, 15)
-        )
-        for i, (key, title, kind, default) in enumerate(FIELDS):
-            row = 2 + i * 2
-            ttk.Label(box, text=title).grid(row=row, column=0, sticky="w")
-            var = tk.StringVar(value=default)
-            self.entries[key] = var
-            entry = ttk.Entry(box, textvariable=var, width=58)
-            entry.grid(row=row + 1, column=0, sticky="ew", pady=(3, 12))
-            self.widgets.append(entry)
-            if kind:
-                pick = ttk.Button(box, text="Выбрать…", command=lambda k=key, t=kind: self.choose(k, t))
-                pick.grid(row=row + 1, column=1, padx=(10, 0), pady=(3, 12))
-                self.widgets.append(pick)
-        row = 2 + len(FIELDS) * 2
-        self.progress = ttk.Progressbar(box, mode="indeterminate")
-        self.progress.grid(row=row, column=0, columnspan=2, sticky="ew", pady=6)
-        self.status = ttk.Label(box, text="Заполните поля и нажмите «" + ACTION + "».", wraplength=520)
-        self.status.grid(row=row+1, column=0, columnspan=2, sticky="w", pady=(4, 12))
-        actions = ttk.Frame(box)
-        actions.grid(row=row+2, column=0, columnspan=2, sticky="ew")
-        start = ttk.Button(actions, text=ACTION, command=self.start)
-        start.pack(side="right")
-        self.widgets.append(start)
-        self.show = ttk.Button(actions, text="Открыть результат", command=self.open, state="disabled")
-        self.show.pack(side="left")
-        demo = ttk.Button(actions, text="Проверить на примере", command=self.demo)
-        demo.pack(side="left", padx=8)
-        self.widgets.append(demo)
-
-    def demo(self):
-        parent = filedialog.askdirectory(
-            parent=self.root, title="Где создать папку с примером и результатом?"
-        )
-        if parent:
-            self.submit(run_demo, parent)
-
-    def choose(self, key, kind):
-        if kind == "folder":
-            value = filedialog.askdirectory(parent=self.root)
-        elif kind == "save":
-            value = filedialog.asksaveasfilename(
-                parent=self.root, defaultextension=".xlsx", initialfile="Сверка.xlsx",
-                filetypes=[("Книга Excel", "*.xlsx")], confirmoverwrite=False
-            )
-            if value and Path(value).exists():
-                messagebox.showwarning(NAME, "Нужно новое имя. Существующие файлы не заменяются.")
-                return
-        else:
-            value = filedialog.askopenfilename(parent=self.root, filetypes=[("Данные", kind)])
-        if value:
-            self.entries[key].set(value)
-
-    def start(self):
-        values = {k: v.get().strip() for k, v in self.entries.items()}
-        if not all(values.values()):
-            messagebox.showwarning(NAME, "Заполните все поля.")
-            return
-        self.submit(process_files, values)
-
-    def submit(self, task, argument):
-        self.busy = True
-        for w in self.widgets:
-            w.configure(state="disabled")
-        self.show.configure(state="disabled")
-        self.status.configure(text="Обработка…")
-        self.progress.start(12)
-        self.future = self.worker.submit(task, argument)
-        self.root.after(100, self.poll)
-
-    def poll(self):
-        if not self.future.done():
-            self.root.after(100, self.poll)
-            return
-        self.busy = False
-        self.progress.stop()
-        for w in self.widgets:
-            w.configure(state="normal")
-        try:
-            message, self.result = self.future.result()
-        except Exception as exc:
-            self.status.configure(text="Не удалось завершить обработку.")
-            messagebox.showerror(NAME, str(exc) or type(exc).__name__)
-        else:
-            self.status.configure(text=message)
-            self.show.configure(state="normal")
-
-    def open(self):
-        try:
-            if self.result and self.result.exists():
-                os.startfile(self.result)
-            else:
-                messagebox.showerror(NAME, "Результат был перемещён или удалён.")
-        except OSError as exc:
-            messagebox.showerror(NAME, str(exc))
-
-    def close(self):
-        if self.busy:
-            messagebox.showinfo(NAME, "Дождитесь окончания обработки.")
-            return
-        self.worker.shutdown(wait=False)
-        self.root.destroy()
-
-
-def self_test():
-    root = tk.Tk()
-    root.withdraw()
-    window = Window(root)
+    book = load_workbook(win.output)
     try:
-        root.update()
-        assert root.title() == NAME
-        with tempfile.TemporaryDirectory(prefix="Тест-") as temp:
-            check_example(Path(temp))
-            _, folder = run_demo(temp)
-            assert run_demo(temp)[1] != folder
-            from openpyxl import load_workbook
-            book = load_workbook(folder / "report.xlsx")
-            try:
-                assert book["Каталог"]["A2"].value == "0017"
-                assert book["Каталог"]["C2"].value == 2750
-                assert book["На проверку"].max_row == 7
-            finally:
-                book.close()
+        assert book["Каталог"]["A2"].value == "0017"
+        assert book["Каталог"]["C2"].value == 2750
+        assert book["На проверку"].max_row == 7
+        win.tabs[1].click()
+        assert win.table.model().rowCount() == 6
     finally:
-        window.close()
-
-
-def checked_test(check):
-    """Avoid an unhandled GUI error dialog on a headless CI worker."""
-    try:
-        check()
-    except Exception:
-        import traceback
-        Path("self-test-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
-        raise SystemExit(1)
+        book.close()
 
 
 if __name__ == "__main__":
-    if "--self-test" in sys.argv:
-        checked_test(self_test)
-    else:
-        main = tk.Tk()
-        Window(main)
-        main.mainloop()
+    launch(Window, lambda app: exercise(app, Window, verify))

@@ -31,11 +31,12 @@ jobs:
       - name: Install build dependencies
         run: python -m pip install "pyinstaller>=6.16,<7" -r requirements-desktop.txt
       - run: python -m unittest -v
+      - run: python check_settings.py
       - name: Build Windows x64 executable
         run: |
           python windows_version.py
           if ($LASTEXITCODE -ne 0) { throw "Version resource generation failed" }
-          python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --add-data "demo/catalog.xlsx:demo" --add-data "demo/supplier.csv:demo" --add-data "QT-NOTICES.txt:." --icon assets/app.ico --add-data "assets/app.ico:assets" --version-file build/version.txt --name ExcelMaster desktop.py
+          python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --add-data "demo/catalog.xlsx:demo" --add-data "demo/supplier.csv:demo" --add-data "VERSION:." --add-data "QT-NOTICES.txt:." --icon assets/app.ico --add-data "assets/app.ico:assets" --version-file build/version.txt --name ExcelMaster desktop.py
       - name: Check file properties
         run: |
           $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path 'dist/ExcelMaster.exe').Path)
@@ -101,7 +102,7 @@ jobs:
             --target "$GITHUB_SHA" --title "ExcelMaster $VERSION · Windows x64" \
             --notes 'Скачайте **ExcelMaster.exe** в разделе Assets и запустите двойным кликом. Python и установка программы не требуются.
 
-          В версии 2.0 появились светлая и тёмная темы и новый интерфейс на Qt. Перетащите каталог и прайс поставщика в поля слева. Сравните цены и откройте вкладку «На проверку» для дублей и ошибок. Укажите новый файл XLSX и нажмите «Сохранить отчёт». В отчёт попадут данные последнего предпросмотра. Если вы изменили исходные таблицы, сначала обновите просмотр.
+          В версии 2.1 появились локальные настройки, системная тема, горячие клавиши и встроенная справка. Откройте настройки кнопкой с шестерёнкой или нажмите Ctrl и запятую. Справка открывается по F1. В разделе «Сверка» задайте имя нового отчёта XLSX и выберите, открывать ли сначала спорные строки.
 
           Уведомления о библиотеках доступны в QT-NOTICES.txt.
 

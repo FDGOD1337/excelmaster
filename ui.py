@@ -26,6 +26,10 @@ from PySide6.QtWidgets import (
 
 ROOT = Path(__file__).resolve().parent
 PATHS = {
+    "gear": "M10 2h4l.6 2.7 2 .9L19 4l2 3.5-2 2 .2 2.3 2.8 1-.8 3.6-2.9.1-1.5 1.9.4 2.3-3.6 1.1-1.5-2h-2l-1.7 2-3.2-1.5.6-2.7-1.5-1.7-2.4-.1-.8-3.6 2.6-1 .4-2.1-1.7-2 2.3-3L7.1 5.5l2.2-.8zM15.3 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0",
+    "minus": "M5 12h14",
+    "info": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7v.2",
+    "help": "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2c-1.5 1-2 1-2 2.8M12 17v.2",
     "moon": "M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z",
     "sun": "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
     "folder": "M2 7V5a1 1 0 0 1 1-1h6l3 3h9v2M2 7v12h18l2-9H5L2 19",
@@ -166,6 +170,7 @@ def stylesheet(c):
     QLineEdit, QComboBox, QSpinBox, QDateEdit, QTimeEdit { background:%(field)s; padding:6px 9px;
                  selection-background-color:%(accent)s; selection-color:%(ink)s;
                  border:1px solid %(line)s; border-radius:8px; min-height:23px; }
+    QComboBox::drop-down { border:0; width:25px; }
     QComboBox QAbstractItemView, QCalendarWidget QWidget { background:%(panel)s; color:%(fg)s; }
     QTableView { border:0; background:%(panel)s; gridline-color:%(line)s; outline:none;
                  selection-background-color:%(soft)s; selection-color:%(fg)s; font-size:13px; }
@@ -278,13 +283,20 @@ class Grid(QTableView):
 
 
 class Base(QMainWindow):
+    has_table = True
+    has_files = False
+
     def __init__(self, name, title, accents, test=False):
         super().__init__()
         self.setWindowTitle(name + "  ·  " + title)
         self.setWindowIcon(QIcon(str(ROOT / "assets" / "app.ico")))
         self.accents = accents
         self.settings = None if test else QSettings("IlyaKarpov", name)
-        self.dark = bool(self.settings and self.settings.value("dark", False, type=bool))
+        from preferences import read_options, use_dark
+
+        self.product, self.description = name, title
+        self.options = read_options(self)
+        self.dark = use_dark(self.options["theme"])
         self.colors = palette(self.dark, accents)
         page, layout = box(kind="canvas", gap=0)
         self.setCentralWidget(page)
@@ -301,17 +313,53 @@ class Base(QMainWindow):
         self.bar.addStretch()
         self.theme = button("", self.toggle, "square")
         self.theme.setFixedSize(36, 36)
+        self.gear = button("", self.show_options, "square", "gear")
+        self.gear.setFixedSize(36, 36)
+        self.gear.setAccessibleName("Настройки")
+        self.gear.setToolTip("Настройки и справка (Ctrl+,)")
         self.bar.addWidget(self.theme)
+        self.bar.addWidget(self.gear)
         layout.addWidget(bar)
         main, self.body = box(margin=20, gap=14)
         layout.addWidget(main, 1)
         self.resize(1080, 680)
 
     def toggle(self):
-        self.dark = not self.dark
-        if self.settings:
-            self.settings.setValue("dark", self.dark)
-        self.restyle()
+        from preferences import persist
+
+        persist(self, {**self.options, "theme": "Светлая" if self.dark else "Тёмная"})
+
+    def system_theme_changed(self, scheme):
+        if self.options["theme"] == "Как в системе":
+            self.dark = scheme == Qt.ColorScheme.Dark
+            self.restyle()
+
+    def show_options(self, page=0):
+        from preferences import Preferences
+
+        if getattr(self, "busy", False) and page != 2:
+            self.notify("Дождитесь завершения обработки, чтобы изменить настройки.")
+            return
+        dialog = Preferences(self, page)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def validate_presets(self, values):
+        pass
+
+    def apply_options(self, previous):
+        if self.has_table:
+            header = self.table.verticalHeader()
+            if not hasattr(self, "line_height"):
+                self.line_height = header.defaultSectionSize()
+            size = {"Обычная": self.line_height, "Компактная": 32, "Свободная": 52}
+            header.setDefaultSectionSize(size[self.options["density"]])
+
+    def closeEvent(self, event):
+        if self.settings is not None and self.options["geometry"]:
+            self.settings.setValue("window", self.saveGeometry())
+            self.settings.sync()
+        super().closeEvent(event)
 
     def restyle(self):
         self.colors = c = palette(self.dark, self.accents)

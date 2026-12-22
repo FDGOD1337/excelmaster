@@ -39,7 +39,12 @@ class Drop(QPushButton):
         self.update()
 
     def pick(self):
-        start = str(self.path.parent) if self.path else ""
+        window = self.window()
+        start = (
+            str(self.path if self.kind == "dir" else self.path.parent)
+            if self.path
+            else window.last_folder(self.key)
+        )
         title = self.accessibleName()
         if self.kind == "dir":
             path = QFileDialog.getExistingDirectory(self, title, start)
@@ -47,7 +52,7 @@ class Drop(QPushButton):
             path = QFileDialog.getSaveFileName(
                 self,
                 title,
-                "Сверка.xlsx",
+                str(Path(start) / window.options["report"]),
                 "Excel (*.xlsx)",
                 options=QFileDialog.DontConfirmOverwrite,
             )[0]
@@ -60,6 +65,7 @@ class Drop(QPushButton):
 
     def use(self, path):
         self.path = Path(path)
+        self.window().keep_folder(self.key, self.path if self.kind == "dir" else self.path.parent)
         self.setToolTip(str(path))
         self.flag("filled", True)
         self.elide()
@@ -94,16 +100,18 @@ class Drop(QPushButton):
         self.flag("over", False)
         path = Path(event.mimeData().urls()[0].toLocalFile())
         if self.accepts(path):
-            self.use(path / "Сверка.xlsx" if self.kind == "save" else path)
+            self.use(path / self.window().options["report"] if self.kind == "save" else path)
             event.acceptProposedAction()
 
 
 class Workspace(Base):
+    has_files = True
     progress_changed = Signal(int)
     confirm = False
 
     def __init__(self, test=False):
         super().__init__(self.name, self.title, self.accents, test)
+        self.loading_example = False
         self.busy = False
         self.preview = self.output = None
         self.inputs = {}
@@ -113,7 +121,7 @@ class Workspace(Base):
         self.delay = QTimer(self, singleShot=True, interval=450)
         self.delay.timeout.connect(self.refresh)
         self.demo = button("Проверить на примере", self.choose_demo, "subtle", "play")
-        self.bar.insertWidget(self.bar.count() - 1, self.demo)
+        self.bar.insertWidget(self.bar.count() - 2, self.demo)
         area, columns = box(True, gap=16)
         self.body.addWidget(area, 1)
         self.left, form = box(kind="card", margin=20, gap=8)
@@ -129,10 +137,11 @@ class Workspace(Base):
             form.addSpacing(6)
             form.addWidget(label(title, "field"))
             if kind == "text":
-                control = QLineEdit(default)
+                control = QLineEdit(self.options[key])
                 control.textChanged.connect(self.changed)
             else:
                 control = Drop(title, kind, default, symbol)
+                control.key = key
                 control.chosen.connect(self.changed)
             self.inputs[key] = control
             form.addWidget(control)
@@ -191,6 +200,43 @@ class Workspace(Base):
         self.restyle()
         self.changed()
         self.resize(1060, 666)
+        from preferences import install
+
+        install(self)
+
+    def extra_shortcuts(self):
+        return [
+            ("Ctrl+O", "Выбрать исходные данные", lambda: next(iter(self.inputs.values())).click()),
+            (
+                "Ctrl+Shift+O",
+                "Открыть результат",
+                lambda: self.open_button.click() if self.output else None,
+            ),
+        ]
+
+    def apply_options(self, previous):
+        super().apply_options(previous)
+        if not self.options["automatic"]:
+            self.delay.stop()
+        elif not previous["automatic"] and not self.busy and self.ready() and self.preview is None:
+            self.delay.start()
+        if not self.busy and not self.output:
+            for key, field in self.inputs.items():
+                if (
+                    isinstance(field, QLineEdit)
+                    and field.text() == previous[key]
+                    and self.options[key] != previous[key]
+                ):
+                    field.setText(self.options[key])
+
+    def keep_folder(self, key, path):
+        if not self.loading_example and self.settings is not None and self.options["remember"]:
+            self.settings.setValue("folders/" + key, str(path))
+
+    def last_folder(self, key):
+        if self.settings is not None and self.options["remember"]:
+            return self.settings.value("folders/" + key, "", type=str)
+        return ""
 
     def metrics(self, layout, titles):
         line, row = box(True)
@@ -228,7 +274,10 @@ class Workspace(Base):
         self.run_button.setEnabled(False)
         self.notify("Файлы обрабатываются на этом компьютере.")
         if self.ready():
-            self.delay.start()
+            if self.options["automatic"]:
+                self.delay.start()
+            else:
+                self.notify("Нажмите F5 для предпросмотра.")
 
     def ready(self):
         return all(v is not None for k, v in self.values().items() if k != "out")
@@ -240,12 +289,16 @@ class Workspace(Base):
 
     def load_demo(self, folder):
         path = Path(tempfile.mkdtemp(prefix=self.name + "-", dir=folder))
-        for key, value in self.samples(path).items():
-            field = self.inputs[key]
-            if isinstance(field, Drop):
-                field.use(value)
-            else:
-                field.setText(str(value))
+        self.loading_example = True
+        try:
+            for key, value in self.samples(path).items():
+                field = self.inputs[key]
+                if isinstance(field, Drop):
+                    field.use(value)
+                else:
+                    field.setText(str(value))
+        finally:
+            self.loading_example = False
         self.refresh()
 
     def refresh(self):
@@ -319,6 +372,16 @@ class Workspace(Base):
         self.run_button.setEnabled(not self.output and bool(self.preview))
         self.open_button.setVisible(bool(self.output))
         self.notify(text)
+        if self.writing and self.output:
+            if self.options["sound"]:
+                from PySide6.QtWidgets import QApplication
+
+                QApplication.beep()
+            if self.options["reveal"]:
+                try:
+                    open_path(self.output if self.output.is_dir() else self.output.parent)
+                except OSError as exc:
+                    self.notify("Результат сохранён. " + str(exc), True)
 
     def closeEvent(self, event):
         if self.busy:
@@ -327,7 +390,7 @@ class Workspace(Base):
         else:
             self.delay.stop()
             self.pool.shutdown(wait=False)
-            event.accept()
+            super().closeEvent(event)
 
 
 def wait_for_job(app, window):
@@ -344,6 +407,13 @@ def exercise(app, cls, verify):
     with tempfile.TemporaryDirectory(prefix="Тест-") as temp:
         win = cls(test=True)
         win.show()
+        from preferences import Preferences
+
+        panel = Preferences(win, 2)
+        panel.show()
+        app.processEvents()
+        assert panel.stack.currentIndex() == 2 and not panel.grab().isNull()
+        panel.reject()
         win.load_demo(Path(temp))
         wait_for_job(app, win)
         assert win.preview and not win.output, win.status.text()

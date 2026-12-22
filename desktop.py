@@ -19,6 +19,30 @@ def price(row):
 
 
 class Window(Workspace):
+    preset_title, preset_icon = "Сверка", "grid"
+    preset_items = [
+        ("report", "Имя нового отчёта", "Сверка.xlsx"),
+        ("review", "Сначала показывать спорные строки", False),
+    ]
+    preset_hint = "Имя подставляется при выборе нового отчёта. Если спорных строк нет, программа сразу покажет результаты сверки."
+    instructions = [
+        "Перетащите каталог и прайс в поля слева. В обеих таблицах нужны артикул и цена.",
+        "Откройте вкладку «На проверку». Цены для дублей и ошибок останутся прежними.",
+        "Выберите новое имя XLSX и сохраните отчёт. Если файл изменился, сначала нажмите F5.",
+    ]
+
+    def validate_presets(self, values):
+        from pathlib import PureWindowsPath
+
+        name = values["report"]
+        if (
+            not name.lower().endswith(".xlsx")
+            or not name[:-5].strip()
+            or any(c in name for c in '<>:"/\\|?*')
+            or PureWindowsPath(name).is_reserved()
+        ):
+            raise ValueError("Укажите допустимое имя файла без пути с расширением .xlsx.")
+
     name, title = "ExcelMaster", "Сверка прайсов"
     accents = (
         "#08795D",
@@ -62,7 +86,7 @@ class Window(Workspace):
             sum(c.status == "Новый" for c in result.changes),
             len(result.issues),
         )
-        self.display(0 if result.changes else 1)
+        self.display(1 if not result.changes or (result.issues and self.options["review"]) else 0)
 
     def display(self, index):
         for i, tab in enumerate(self.tabs):

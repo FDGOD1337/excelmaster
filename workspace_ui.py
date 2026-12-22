@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QStackedWidget,
 )
+from scaling import dimensions, pixels
 from ui import Base, box, button, label, open_path
 
 
@@ -27,7 +28,7 @@ class Drop(QPushButton):
         self.setObjectName("drop")
         self.setAccessibleName(title)
         self.setProperty("symbol", symbol)
-        self.setFixedHeight(46)
+        dimensions(self, height=46)
         self.setCursor(Qt.PointingHandCursor)
         self.setAcceptDrops(True)
         self.clicked.connect(self.pick)
@@ -73,7 +74,15 @@ class Drop(QPushButton):
 
     def elide(self):
         text = self.path.name or str(self.path) if self.path else self.hint
-        text = self.fontMetrics().elidedText(text, Qt.ElideMiddle, max(90, self.width() - 57))
+        text = self.fontMetrics().elidedText(
+            text,
+            Qt.ElideMiddle,
+            (
+                max(60, self.width() - pixels(57, self.window().scale))
+                if hasattr(self.window(), "scale")
+                else 90
+            ),
+        )
         self.setText("  " + text.replace("&", "&&"))
 
     def resizeEvent(self, event):
@@ -121,12 +130,12 @@ class Workspace(Base):
         self.delay = QTimer(self, singleShot=True, interval=450)
         self.delay.timeout.connect(self.refresh)
         self.demo = button("Проверить на примере", self.choose_demo, "subtle", "play")
-        self.bar.insertWidget(self.bar.count() - 2, self.demo)
+        self.bar.insertWidget(self.bar.count() - 3, self.demo)
         area, columns = box(True, gap=16)
         self.body.addWidget(area, 1)
         self.left, form = box(kind="card", margin=20, gap=8)
-        self.left.setFixedWidth(318)
-        self.setMinimumWidth(920)
+        dimensions(self.left, width=318)
+        self.setMinimumSize(420, 300)
         columns.addWidget(self.left)
         form.addWidget(label(self.form_title, "heading"))
         help_text = label(self.help_text, "muted")
@@ -149,7 +158,7 @@ class Workspace(Base):
         self.refresh_button = button("Обновить просмотр", self.refresh, symbol="reload")
         form.addWidget(self.refresh_button)
         self.run_button = button(self.action, self.start, "primary", self.action_icon)
-        self.run_button.setMinimumHeight(44)
+        dimensions(self.run_button, min_height=44)
         form.addWidget(self.run_button)
 
         right, panel = box(kind="card", margin=20, gap=16)
@@ -165,7 +174,7 @@ class Workspace(Base):
         empty, center = box(gap=10)
         center.addStretch()
         tile = label("", "tile")
-        tile.setFixedSize(68, 68)
+        dimensions(tile, width=68, height=68)
         tile.setProperty("symbol", self.preview_icon)
         tile.setAlignment(Qt.AlignCenter)
         center.addWidget(tile, 0, Qt.AlignCenter)
@@ -173,8 +182,7 @@ class Workspace(Base):
         hint = label(self.empty_text, "muted")
         hint.setWordWrap(True)
         hint.setAlignment(Qt.AlignCenter)
-        hint.setFixedWidth(350)
-        hint.setMinimumHeight(66)
+        dimensions(hint, width=350, min_height=66)
         center.addWidget(hint, 0, Qt.AlignCenter)
         center.addStretch()
         self.stack.addWidget(empty)
@@ -184,10 +192,10 @@ class Workspace(Base):
         bottom, status = box(True, gap=12)
         self.status = label("", "muted")
         self.status.setWordWrap(True)
-        self.status.setMinimumHeight(36)
+        dimensions(self.status, min_height=36)
         status.addWidget(self.status, 1)
         self.progress = QProgressBar()
-        self.progress.setFixedSize(145, 6)
+        dimensions(self.progress, width=145, height=6)
         self.progress.setTextVisible(False)
         self.progress_changed.connect(self.update_progress)
         status.addWidget(self.progress)
@@ -203,6 +211,11 @@ class Workspace(Base):
         from preferences import install
 
         install(self)
+
+    def after_zoom(self):
+        for field in self.inputs.values():
+            if isinstance(field, Drop):
+                field.elide()
 
     def extra_shortcuts(self):
         return [
@@ -407,6 +420,11 @@ def exercise(app, cls, verify):
     with tempfile.TemporaryDirectory(prefix="Тест-") as temp:
         win = cls(test=True)
         win.show()
+        win.zoom_choice.textActivated.emit("125%")
+        app.processEvents()
+        assert win.gear.width() == 45 and win.options["zoom"] == "125%"
+        win.zoom.change(0)
+        assert win.gear.width() == 36 and win.options["zoom"] == "100%"
         from preferences import Preferences
 
         panel = Preferences(win, 2)

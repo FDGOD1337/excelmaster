@@ -24,6 +24,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from scaling import (
+    dimensions,
+    pixels,
+    style,
+    layout_scale,
+    scroll_view,
+    factor,
+    available,
+    CanvasLayout,
+)
+
 ROOT = Path(__file__).resolve().parent
 PATHS = {
     "gear": "M10 2h4l.6 2.7 2 .9L19 4l2 3.5-2 2 .2 2.3 2.8 1-.8 3.6-2.9.1-1.5 1.9.4 2.3-3.6 1.1-1.5-2h-2l-1.7 2-3.2-1.5.6-2.7-1.5-1.7-2.4-.1-.8-3.6 2.6-1 .4-2.1-1.7-2 2.3-3L7.1 5.5l2.2-.8zM15.3 12a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0",
@@ -87,7 +98,7 @@ def button(text, slot, kind="", symbol=""):
     b = QPushButton(text)
     b.setObjectName(kind)
     b.setCursor(Qt.PointingHandCursor)
-    b.setMinimumHeight(36)
+    dimensions(b, min_height=36)
     b.setProperty("symbol", symbol)
     b.clicked.connect(lambda checked=False: slot())
     return b
@@ -236,18 +247,24 @@ class Badges(QStyledItemDelegate):
         painter.drawLine(rect.bottomLeft(), rect.bottomRight())
         painter.setRenderHint(QPainter.Antialiasing)
         font = QFont(option.font)
-        font.setPixelSize(12)
+        scale = self.parent().scale
+        font.setPixelSize(pixels(12, scale))
         font.setWeight(QFont.DemiBold)
         painter.setFont(font)
-        width = max(4, rect.width() - 24)
+        width = max(4, rect.width() - pixels(24, scale))
         text = painter.fontMetrics().elidedText(index.data(), Qt.ElideRight, width)
-        pill = rect.adjusted(5, 0, -3, 0)
-        pill.setWidth(min(width + 16, painter.fontMetrics().horizontalAdvance(text) + 16))
-        pill.setTop(rect.center().y() - 11)
-        pill.setHeight(24)
+        pill = rect.adjusted(pixels(5, scale), 0, -pixels(3, scale), 0)
+        pill.setWidth(
+            min(
+                width + pixels(16, scale),
+                painter.fontMetrics().horizontalAdvance(text) + pixels(16, scale),
+            )
+        )
+        pill.setTop(rect.center().y() - pixels(11, scale))
+        pill.setHeight(pixels(24, scale))
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(bg))
-        painter.drawRoundedRect(pill, 7, 7)
+        painter.drawRoundedRect(pill, pixels(7, scale), pixels(7, scale))
         painter.setPen(QColor(fg))
         painter.drawText(pill, Qt.AlignCenter, text)
         painter.restore()
@@ -267,18 +284,31 @@ class Grid(QTableView):
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.setShowGrid(False)
         self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.widths = []
+        self.scale = 1
         self.setMinimumHeight(85)
+
+    def rescale(self, scale):
+        self.scale = scale
+        self.setMinimumHeight(pixels(85, scale))
+        self.horizontalHeader().setMinimumSectionSize(pixels(82, scale))
+        self.horizontalHeader().setFixedHeight(pixels(35, scale))
+        self.verticalHeader().setMinimumSectionSize(pixels(24, scale))
+        for i, width in enumerate(self.widths):
+            if width:
+                self.setColumnWidth(i, pixels(width, scale))
 
     def fill(self, headers, rows, widths, right=()):
         old = self.model()
         self.setModel(Rows(headers, rows, right, self))
         if old is not None:
             old.deleteLater()
+        self.widths = widths
         for i, width in enumerate(widths):
             mode = QHeaderView.Fixed if width else QHeaderView.Stretch
             self.horizontalHeader().setSectionResizeMode(i, mode)
             if width:
-                self.setColumnWidth(i, width)
+                self.setColumnWidth(i, pixels(width, self.scale))
         self.scrollToTop()
 
 
@@ -292,31 +322,40 @@ class Base(QMainWindow):
         self.setWindowIcon(QIcon(str(ROOT / "assets" / "app.ico")))
         self.accents = accents
         self.settings = None if test else QSettings("IlyaKarpov", name)
-        from preferences import read_options, use_dark
+        from preferences import read_options, use_dark, ZoomChoice
 
         self.product, self.description = name, title
         self.options = read_options(self)
         self.dark = use_dark(self.options["theme"])
+        self.scale = factor(self.options["zoom"])
         self.colors = palette(self.dark, accents)
-        page, layout = box(kind="canvas", gap=0)
-        self.setCentralWidget(page)
+        page = QWidget()
+        page.setObjectName("canvas")
+        layout = CanvasLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.canvas = page
+        self.view = scroll_view(page)
+        self.setCentralWidget(self.view)
         bar, self.bar = box(True, "bar", gap=12)
         self.bar.setContentsMargins(23, 12, 23, 12)
         logo = label()
-        logo.setPixmap(self.windowIcon().pixmap(36, 36))
+        logo.logo_size = 36
         self.bar.addWidget(logo)
         self.bar.addWidget(label(name, "brand"))
         rule = label("", "rule")
-        rule.setFixedSize(1, 22)
+        dimensions(rule, width=1, height=22)
         self.bar.addWidget(rule)
         self.bar.addWidget(label(title, "muted"))
         self.bar.addStretch()
         self.theme = button("", self.toggle, "square")
-        self.theme.setFixedSize(36, 36)
+        dimensions(self.theme, width=36, height=36)
         self.gear = button("", self.show_options, "square", "gear")
-        self.gear.setFixedSize(36, 36)
+        dimensions(self.gear, width=36, height=36)
         self.gear.setAccessibleName("Настройки")
         self.gear.setToolTip("Настройки и справка (Ctrl+,)")
+        self.zoom_choice = ZoomChoice(self)
+        self.bar.addWidget(self.zoom_choice)
         self.bar.addWidget(self.theme)
         self.bar.addWidget(self.gear)
         layout.addWidget(bar)
@@ -353,7 +392,7 @@ class Base(QMainWindow):
             if not hasattr(self, "line_height"):
                 self.line_height = header.defaultSectionSize()
             size = {"Обычная": self.line_height, "Компактная": 32, "Свободная": 52}
-            header.setDefaultSectionSize(size[self.options["density"]])
+            header.setDefaultSectionSize(pixels(size[self.options["density"]], self.scale))
 
     def closeEvent(self, event):
         if self.settings is not None and self.options["geometry"]:
@@ -378,7 +417,39 @@ class Base(QMainWindow):
         ):
             p.setColor(key, QColor(c[value]))
         app.setPalette(p)
-        app.setStyleSheet(stylesheet(c))
+        previous_scale = self.scale
+        self.scale = scale = factor(self.options["zoom"])
+        self.zoom_choice.setCurrentText(self.options["zoom"])
+        app.setStyleSheet(style(stylesheet(c), scale))
+        layout_scale(self.canvas, scale)
+        for grid in self.canvas.findChildren(Grid):
+            grid.rescale(scale)
+        self.canvas.setMinimumSize(pixels(930, scale), pixels(636, scale))
+        if (
+            scale != previous_scale
+            and self.isVisible()
+            and not self.isMaximized()
+            and not self.isFullScreen()
+        ):
+            room = available(self)
+            desired = (
+                self.canvas.minimumSize().expandedTo(self.canvas.minimumSizeHint()).boundedTo(room)
+            )
+            if self.size() != getattr(self, "zoom_size", None):
+                self.manual_size = self.size()
+            target = self.manual_size.expandedTo(desired)
+            if scale < previous_scale:
+                target = target.boundedTo(self.size())
+            self.zoom_size = target
+            if target != self.size():
+                self.resize(target)
+                screen = self.screen().availableGeometry()
+                frame = self.frameGeometry()
+                self.move(
+                    max(screen.left(), min(frame.x(), screen.right() - frame.width() + 1)),
+                    max(screen.top(), min(frame.y(), screen.bottom() - frame.height() + 1)),
+                )
+        self.gear.setToolTip(f"Настройки и справка (Ctrl+,)  ·  {self.options['zoom']}")
         self.theme.setProperty("symbol", "sun" if self.dark else "moon")
         self.theme.setToolTip("Светлая тема" if self.dark else "Тёмная тема")
         self.theme.setAccessibleName(self.theme.toolTip())
@@ -388,11 +459,12 @@ class Base(QMainWindow):
                 key = {"primary": "ink", "subtle": "accent", "drop": "accent"}.get(
                     b.objectName(), "fg"
                 )
-                b.setIcon(icon(symbol, c[key]))
-                b.setIconSize(QSize(18, 18))
+                b.setIcon(icon(symbol, c[key], pixels(18, scale)))
+                b.setIconSize(QSize(pixels(18, scale), pixels(18, scale)))
         for w in self.findChildren(QLabel):
             if w.property("symbol"):
-                w.setPixmap(icon(w.property("symbol"), c["accent"], 30).pixmap(30, 30))
+                side = pixels(30, scale)
+                w.setPixmap(icon(w.property("symbol"), c["accent"], side).pixmap(side, side))
         self.update()
 
 
@@ -420,5 +492,7 @@ def launch(factory, check):
         check(app)
     else:
         window = factory()
+        if not window.isMaximized():
+            window.resize(window.size().boundedTo(available(window)))
         window.show()
         sys.exit(app.exec())

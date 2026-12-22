@@ -1,6 +1,6 @@
 """Local desktop preferences, help and keyboard shortcuts."""
 
-from PySide6.QtCore import Qt, QByteArray
+from PySide6.QtCore import Qt, QByteArray, QSize
 from PySide6.QtGui import QKeySequence, QShortcut, QPainter, QPen, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QPlainTextEdit,
 )
+from scaling import Form, LEVELS, Zoom, dimensions, pixels, available
 from ui import ROOT, box, button, icon, label
 
 VERSION = (ROOT / "VERSION").read_text(encoding="ascii").strip()
@@ -25,7 +26,7 @@ def use_dark(mode):
 
 
 def defaults(window):
-    opts = {"theme": THEMES[0], "geometry": True}
+    opts = {"theme": THEMES[0], "geometry": True, "zoom": "100%"}
     if window.has_table:
         opts["density"] = DENSITY[0]
     if window.has_files:
@@ -46,6 +47,8 @@ def read_options(window):
         name = "options/" + key
         if store.contains(name):
             options[key] = store.value(name, value, type=type(value))
+    if options["zoom"] not in LEVELS:
+        options["zoom"] = "100%"
     if options["theme"] not in THEMES:
         options["theme"] = THEMES[0]
     if "density" in options and options["density"] not in DENSITY:
@@ -76,13 +79,20 @@ def persist(window, options, reset=False):
     window.dark = use_dark(options["theme"])
     window.restyle()
     window.apply_options(previous)
+    if hasattr(window, "after_zoom") and previous["zoom"] != options["zoom"]:
+        window.after_zoom()
 
 
 def install(window):
+    restored = False
     if window.options["geometry"] and window.settings is not None:
         geo = window.settings.value("window", QByteArray(), type=QByteArray)
-        if not geo.isEmpty():
-            window.restoreGeometry(geo)
+        if not geo.isEmpty() and window.restoreGeometry(geo):
+            restored = True
+    if not restored:
+        size = window.size()
+        window.resize(pixels(size.width(), window.scale), pixels(size.height(), window.scale))
+    window.zoom = Zoom(window)
     window.shortcuts = [
         ("Ctrl+,", "Настройки", lambda: window.show_options(0)),
         ("F1", "Справка", lambda: window.show_options(2)),
@@ -101,9 +111,24 @@ class Choice(QComboBox):
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(QPen(self.palette().color(QPalette.Text), 1.5))
-            x, y = self.width() - 16, self.height() // 2
+            scale = getattr(self.window(), "scale", 1)
+            x, y = self.width() - pixels(16, scale), self.height() // 2
             painter.drawLine(x - 4, y - 2, x, y + 2)
             painter.drawLine(x, y + 2, x + 4, y - 2)
+
+
+class ZoomChoice(Choice):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.addItems(LEVELS)
+        self.setAccessibleName("Масштаб интерфейса")
+        self.setToolTip("Масштаб интерфейса  ·  Ctrl + колесо мыши  ·  Ctrl+0 для 100%")
+        dimensions(self, width=92)
+        self.textActivated.connect(lambda level: persist(owner, {**owner.options, "zoom": level}))
+
+    def wheelEvent(self, event):
+        # Plain scrolling should not change the user's saved zoom.
+        event.ignore()
 
 
 class SwitchButton:
@@ -114,7 +139,7 @@ class SwitchButton:
         self.widget = button("", self.paint, "subtle")
         self.widget.setAccessibleName(title)
         self.widget.setCheckable(True)
-        self.widget.setFixedWidth(100)
+        dimensions(self.widget, width=100)
         self.widget.toggled.connect(self.paint)
 
     def paint(self):
@@ -128,26 +153,24 @@ class SwitchButton:
         self.widget.style().polish(self.widget)
 
 
-class Preferences(QDialog):
+class Preferences(Form):
     def __init__(self, owner, page=0):
         super().__init__(owner)
         self.owner = owner
         self.controls = {}
         self.reset_requested = False
         self.setWindowTitle(owner.product + " · Настройки")
-        self.resize(760, 560)
-        self.setMinimumSize(720, 540)
-        shell = QVBoxLayout(self)
+        shell = self.form
         shell.setContentsMargins(18, 18, 18, 18)
         shell.setSpacing(12)
         main, split = box(True, gap=14)
         shell.addWidget(main, 1)
         side, nav = box(kind="card", margin=12, gap=6)
-        side.setFixedWidth(188)
+        dimensions(side, width=188)
         split.addWidget(side)
         logo, row = box(True, margin=5, gap=8)
         pic = label()
-        pic.setPixmap(owner.windowIcon().pixmap(28, 28))
+        pic.logo_size = 28
         row.addWidget(pic)
         row.addWidget(label(owner.product, "field"), 1)
         nav.addWidget(logo)
@@ -166,11 +189,13 @@ class Preferences(QDialog):
         ):
             tab = button("  " + caption, lambda i=i: self.select(i), "tab")
             tab.setCheckable(True)
-            tab.setStyleSheet("text-align:left; padding-left:10px;")
-            tab.setIcon(icon(symbol, owner.colors["muted"]))
+            tab.design_css = "text-align:left; padding-left:10px;"
+            side_px = pixels(16, self.scale)
+            tab.setIcon(icon(symbol, owner.colors["muted"], side_px))
+            tab.setIconSize(QSize(side_px, side_px))
             self.tabs.append(tab)
             nav.addWidget(tab)
-            panel, layout = box(kind="card", margin=20, gap=11)
+            panel, layout = box(kind="card", margin=20, gap=8)
             layout.addWidget(label(caption, "heading"))
             self.stack.addWidget(panel)
             pages.append(layout)
@@ -178,6 +203,10 @@ class Preferences(QDialog):
         nav.addWidget(label("   Версия " + VERSION, "small"))
         core, specific, help_page, about = pages
         self.choice(core, "theme", "Тема оформления", THEMES)
+        self.choice(core, "zoom", "Масштаб интерфейса", LEVELS)
+        self.controls["zoom"].setToolTip(
+            "В главном окне — Ctrl и колесо мыши. Ctrl+0 возвращает 100%."
+        )
         if owner.has_table:
             self.choice(core, "density", "Высота строк в таблице", DENSITY)
         self.switch(core, "geometry", "Запоминать размер и положение окна")
@@ -222,13 +251,17 @@ class Preferences(QDialog):
             entry, row = box(True, gap=10)
             badge = label(str(i), "tag")
             badge.setAlignment(Qt.AlignCenter)
-            badge.setFixedSize(27, 27)
+            dimensions(badge, width=27, height=27)
             row.addWidget(badge, 0, Qt.AlignTop)
             self.note(row, text)
             help_page.addWidget(entry)
         help_page.addSpacing(3)
         help_page.addWidget(label("Горячие клавиши", "field"))
-        for sequence, hint, _ in owner.shortcuts:
+        zoom_keys = [
+            ("Ctrl++  /  Ctrl+−", "Увеличить или уменьшить", None),
+            ("Ctrl+0", "Масштаб 100%", None),
+        ]
+        for sequence, hint, _ in owner.shortcuts + zoom_keys:
             entry, row = box(True)
             row.addWidget(label(hint, "muted"), 1)
             row.addWidget(label(sequence, "tag"))
@@ -237,7 +270,7 @@ class Preferences(QDialog):
 
         hero, info = box(True, "tint", 16, 14)
         mark = label()
-        mark.setPixmap(owner.windowIcon().pixmap(52, 52))
+        mark.logo_size = 52
         info.addWidget(mark)
         text, col = box(gap=4)
         col.addWidget(label(owner.product, "brand"))
@@ -266,9 +299,11 @@ class Preferences(QDialog):
         shell.addWidget(footer)
         self.populate(owner.options)
         self.select(page)
+        self.fit_form(760, 590)
 
     def select(self, index):
         self.stack.setCurrentIndex(index)
+        self.view.verticalScrollBar().setValue(0)
         for i, b in enumerate(self.tabs):
             b.setChecked(i == index)
 
@@ -280,11 +315,11 @@ class Preferences(QDialog):
 
     def line(self, layout, key, title, widget):
         panel, row = box(True, gap=8)
-        panel.setMinimumHeight(36)
+        dimensions(panel, min_height=36)
         row.addWidget(label(title, "field"), 1)
         widget.setAccessibleName(title)
         if isinstance(widget, (QLineEdit, QComboBox)):
-            widget.setFixedWidth(170)
+            dimensions(widget, width=170)
         row.addWidget(widget)
         self.controls[key] = widget
         layout.addWidget(panel)
@@ -296,6 +331,8 @@ class Preferences(QDialog):
 
     def switch(self, layout, key, title):
         switch = SwitchButton(title, self.owner.colors)
+        side = pixels(16, self.scale)
+        switch.widget.setIconSize(QSize(side, side))
         switch.widget.controller = switch
         self.line(layout, key, title, switch.widget)
 
@@ -337,13 +374,16 @@ class Preferences(QDialog):
             self.select(1)
             self.message.setText(str(exc))
             self.message.show()
+            self.view.ensureWidgetVisible(self.message)
             return
         self.accept()
 
     def licenses(self):
         reader = QDialog(self)
         reader.setWindowTitle("Лицензии Qt")
-        reader.resize(650, 480)
+        reader.resize(
+            QSize(pixels(650, self.scale), pixels(480, self.scale)).boundedTo(available(self))
+        )
         layout = QVBoxLayout(reader)
         body = QPlainTextEdit((ROOT / "QT-NOTICES.txt").read_text(encoding="utf-8"))
         body.setReadOnly(True)

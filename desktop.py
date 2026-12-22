@@ -28,6 +28,22 @@ def process_files(values):
     return f"Обновлено цен — {count}. Строк на проверку — {len(result.issues)}.", output
 
 
+def run_demo(parent):
+    """Use only the bundled samples and keep each run in its own directory."""
+    from shutil import copyfile
+
+    folder = Path(tempfile.mkdtemp(prefix=NAME + "-", dir=parent))
+    samples = Path(__file__).resolve().parent / "demo"
+    for filename in ('catalog.xlsx', 'supplier.csv'):
+        copyfile(samples / filename, folder / filename)
+    message, _ = process_files({
+        "old": folder / "catalog.xlsx",
+        "new": folder / "supplier.csv",
+        "out": folder / "report.xlsx",
+    })
+    return message + " Пример сохранён в " + str(folder), folder
+
+
 def check_example(folder):
     from openpyxl import load_workbook
 
@@ -49,6 +65,8 @@ class Window:
         self.entries = {}
         self.widgets = []
         self.worker = ThreadPoolExecutor(max_workers=1)
+        if os.name == "nt":
+            root.iconbitmap(default=str(Path(__file__).resolve().parent / "assets" / "app.ico"))
         root.title(NAME)
         root.minsize(560, 360)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -83,6 +101,16 @@ class Window:
         self.widgets.append(start)
         self.show = ttk.Button(actions, text="Открыть результат", command=self.open, state="disabled")
         self.show.pack(side="left")
+        demo = ttk.Button(actions, text="Проверить на примере", command=self.demo)
+        demo.pack(side="left", padx=8)
+        self.widgets.append(demo)
+
+    def demo(self):
+        parent = filedialog.askdirectory(
+            parent=self.root, title="Где создать папку с примером и результатом?"
+        )
+        if parent:
+            self.submit(run_demo, parent)
 
     def choose(self, key, kind):
         if kind == "folder":
@@ -105,13 +133,16 @@ class Window:
         if not all(values.values()):
             messagebox.showwarning(NAME, "Заполните все поля.")
             return
+        self.submit(process_files, values)
+
+    def submit(self, task, argument):
         self.busy = True
         for w in self.widgets:
             w.configure(state="disabled")
         self.show.configure(state="disabled")
         self.status.configure(text="Обработка…")
         self.progress.start(12)
-        self.future = self.worker.submit(process_files, values)
+        self.future = self.worker.submit(task, argument)
         self.root.after(100, self.poll)
 
     def poll(self):
@@ -157,6 +188,16 @@ def self_test():
         assert root.title() == NAME
         with tempfile.TemporaryDirectory(prefix="Тест-") as temp:
             check_example(Path(temp))
+            _, folder = run_demo(temp)
+            assert run_demo(temp)[1] != folder
+            from openpyxl import load_workbook
+            book = load_workbook(folder / "report.xlsx")
+            try:
+                assert book["Каталог"]["A2"].value == "0017"
+                assert book["Каталог"]["C2"].value == 2750
+                assert book["На проверку"].max_row == 7
+            finally:
+                book.close()
     finally:
         window.close()
 

@@ -4,6 +4,8 @@
 
 Запустите файл двойным кликом. Устанавливать Python не нужно. Выберите каталог, прайс поставщика и имя нового отчёта XLSX. Входные таблицы должны содержать артикул и цену.
 
+Нажмите **«Проверить на примере»** и выберите папку. Программа создаст внутри неё отдельную папку для этого запуска. Нажмите «Открыть результат», чтобы увидеть каталог, прайс поставщика и отчёт report.xlsx.
+
 <details>
 <summary>Сборка из исходников и проверка версии</summary>
 
@@ -12,11 +14,20 @@
 ```powershell
 python -m pip install "pyinstaller>=6.16,<7" -r requirements.txt
 python -m unittest -v
-python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --name ExcelMaster desktop.py
+python windows_version.py
+python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --add-data "demo/catalog.xlsx:demo" --add-data "demo/supplier.csv:demo" --icon assets/app.ico --add-data "assets/app.ico:assets" --version-file build/version.txt --name ExcelMaster desktop.py
 Start-Process -Wait -PassThru .\dist\ExcelMaster.exe -ArgumentList '--self-test'
 ```
 
-Собранный файл находится в папке dist. Успешная самопроверка возвращает код 0. При изменении VERSION в main [GitHub Actions](.github/workflows/windows.yml) собирает и проверяет EXE перед публикацией. Файл без цифровой подписи. Для сверки с SHA256SUMS.txt выполните в папке загрузки `Get-FileHash .\ExcelMaster.exe -Algorithm SHA256`.
+Собранный файл находится в папке dist. Успешная самопроверка возвращает код 0. При изменении VERSION в main [GitHub Actions](.github/workflows/windows.yml) собирает и проверяет EXE перед публикацией. Для сверки с SHA256SUMS.txt выполните в папке загрузки `Get-FileHash .\ExcelMaster.exe -Algorithm SHA256`.
+
+Начиная с версии 1.1.0 можно проверить, что загруженный EXE собран в этом репозитории. Выполните в папке загрузки команду [GitHub CLI](https://cli.github.com/).
+
+```powershell
+gh attestation verify .\ExcelMaster.exe --repo FDGOD1337/excelmaster --signer-workflow FDGOD1337/excelmaster/.github/workflows/windows.yml
+```
+
+Имя автора и номер версии видны в свойствах файла. У сборки нет сертификата Windows Authenticode.
 
 </details>
 

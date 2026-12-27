@@ -1,16 +1,26 @@
 # ExcelMaster · сверка прайсов по артикулу
 
-**[Скачать ExcelMaster.exe для Windows x64](https://github.com/FDGOD1337/excelmaster/releases/latest/download/ExcelMaster.exe)** · [Релиз и SHA-256](https://github.com/FDGOD1337/excelmaster/releases/latest)
+Сравнивает каталог и прайс поставщика по артикулу и сохраняет новый Excel-файл. Если на один артикул пришли две разные цены, в каталоге остаётся прежняя. Обе строки можно проверить в отчёте.
+
+**[Скачать ExcelMaster.exe для Windows x64](https://github.com/FDGOD1337/excelmaster/releases/latest/download/ExcelMaster.exe)** · [Релиз и SHA-256](https://github.com/FDGOD1337/excelmaster/releases/latest) · [![Tests](https://github.com/FDGOD1337/excelmaster/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/FDGOD1337/excelmaster/actions/workflows/tests.yml)
+
+[Готовый отчёт XLSX](demo/report.xlsx?raw=true) · [Каталог](demo/catalog.xlsx?raw=true) · [Прайс CSV](demo/supplier.csv) · [Правила сверки](reconcile.py) · [Тесты](test_app.py)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
+  <img src="docs/light.png" alt="Сверка прайсов с прежними и новыми ценами и списком спорных строк" width="850">
+</picture>
+
+## Первые шаги
+
+Для знакомства нажмите **«Проверить на примере»** и выберите папку. Программа создаст отдельную папку с демонстрационными данными и покажет результат до записи.
 
 Перетащите каталог и прайс поставщика в поля слева. Сравните цены и откройте вкладку «На проверку» для дублей и ошибок. Укажите новый файл XLSX и нажмите «Сохранить отчёт». В отчёт попадут данные последнего предпросмотра. Если вы изменили исходные таблицы, сначала обновите просмотр.
 
-Для пробного запуска нажмите **«Проверить на примере»** и выберите папку. Программа создаст внутри неё отдельную папку с тестовыми файлами. Сначала откроется предпросмотр. Для записи результата нажмите основную кнопку слева.
+<details>
+<summary>Настройки, темы и горячие клавиши</summary>
 
-![Светлая тема](docs/light.png)
-
-[Тёмная тема](docs/dark.png) · [Интерфейс на PySide6](desktop.py) · [Библиотеки Qt](QT-NOTICES.txt)
-
-## Настройки и справка
+[Светлая тема](docs/light.png) · [Тёмная тема](docs/dark.png) · [Окно на PySide6](desktop.py) · [Библиотеки Qt](QT-NOTICES.txt)
 
 **Масштаб интерфейса** можно выбрать на верхней панели или в разделе «Основные». Доступны девять значений от 75 до 200%. Программа запоминает выбор отдельно от системного масштаба Windows. На небольшом экране появляется прокрутка.
 
@@ -24,45 +34,7 @@
 
 Нажмите `Ctrl+O` для выбора исходных данных или `Ctrl+Shift+O`, чтобы открыть результат. В настройках можно отключить автоматический предпросмотр, включить звуковой сигнал и открытие папки после обработки. Запоминание последних папок изначально выключено. При отключении сохранённые пути удаляются.
 
-## Запуск окна из исходников
-
-Для запуска окна из исходников на Python 3.12 выполните команды в папке проекта.
-
-```powershell
-python -m pip install -r requirements-desktop.txt
-python desktop.py
-```
-
-<details>
-<summary>Сборка из исходников и проверка версии</summary>
-
-В виртуальном окружении Windows с Python 3.12 выполните команды из корня проекта.
-
-```powershell
-python -m pip install "pyinstaller>=6.16,<7" -r requirements-desktop.txt
-python -m unittest -v
-python windows_version.py
-python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --add-data "demo/catalog.xlsx:demo" --add-data "demo/supplier.csv:demo" --add-data "VERSION:." --add-data "QT-NOTICES.txt:." --icon assets/app.ico --add-data "assets/app.ico:assets" --version-file build/version.txt --name ExcelMaster desktop.py
-Start-Process -Wait -PassThru .\dist\ExcelMaster.exe -ArgumentList '--self-test'
-```
-
-Собранный файл находится в папке dist. Успешная самопроверка возвращает код 0. При изменении VERSION в main [GitHub Actions](.github/workflows/windows.yml) собирает и проверяет EXE перед публикацией. Для сверки с SHA256SUMS.txt выполните в папке загрузки `Get-FileHash .\ExcelMaster.exe -Algorithm SHA256`.
-
-Начиная с версии 1.1.0 можно проверить, что загруженный EXE собран в этом репозитории. Выполните в папке загрузки команду [GitHub CLI](https://cli.github.com/).
-
-```powershell
-gh attestation verify .\ExcelMaster.exe --repo FDGOD1337/excelmaster --signer-workflow FDGOD1337/excelmaster/.github/workflows/windows.yml
-```
-
-Имя автора и номер версии видны в свойствах файла. У сборки нет сертификата Windows Authenticode.
-
 </details>
-
-Поставщик прислал новые цены. Какие товары подорожали, что исчезло из прайса и какие строки стоит проверить перед обновлением каталога?
-
-ExcelMaster собирает новый файл Excel. Цены меняются только при однозначном совпадении артикула. Исходные файлы остаются на месте.
-
-**[Скачать пример отчёта](demo/report.xlsx?raw=true)** · [Исходный каталог](demo/catalog.xlsx?raw=true) · [Прайс поставщика](demo/supplier.csv) · [Тесты](test_app.py)
 
 ## Пример из магазина оборудования
 
@@ -82,7 +54,7 @@ ExcelMaster собирает новый файл Excel. Цены меняютс�
 
 Проект для портфолио по мотивам [публичного задания на Freelancer](https://www.freelancer.com/projects/data-analysis/automated-excel-price-merge). В задании обновление должно было работать внутри Excel. Здесь используется отдельная программа на Python с журналом сверки и проверкой дублей. Данные примера вымышлены.
 
-## Как запустить
+## Как запустить из командной строки
 
 В папке проекта с Python 3.10+ выполните команды.
 
@@ -118,4 +90,40 @@ python check_volume.py
 
 [Правила сверки](reconcile.py) отделены от [чтения файлов](app.py) и [записи отчёта](report.py). Строки группируются по артикулу за один проход по каждому файлу. Для расчётов используется Decimal.
 
-18 тестов охватывают сверку, чтение и запись, включая запятые в названиях столбцов, дубли с одинаковой ценой, ведущие нули, защиту существующего отчёта и сохранение текстовых значений. [Проверка объёма](check_volume.py) создаёт два CSV по 10 000 строк, заново открывает результат и проверяет каждый артикул и цену. Ожидается 5 000 обновлений.
+[Интеграционный тест](test_app.py) читает CSV с запятой внутри заголовка и дробной ценой `2750,50`. Он открывает готовую книгу и проверяет, что обновился только `0017`, а для `17` сохранилась прежняя цена из-за двух предложений поставщика.
+
+ [Проверка объёма](check_volume.py) создаёт два CSV по 10 000 строк, заново открывает результат и проверяет каждый артикул и цену. Ожидается 5 000 обновлений.
+
+## Запуск окна из исходников
+
+Для запуска окна из исходников на Python 3.12 выполните команды в папке проекта.
+
+```powershell
+python -m pip install -r requirements-desktop.txt
+python desktop.py
+```
+
+<details>
+<summary>Сборка из исходников и проверка версии</summary>
+
+В виртуальном окружении Windows с Python 3.12 выполните команды из корня проекта.
+
+```powershell
+python -m pip install "pyinstaller>=6.16,<7" -r requirements-desktop.txt
+python -m unittest -v
+python windows_version.py
+python -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --add-data "demo/catalog.xlsx:demo" --add-data "demo/supplier.csv:demo" --add-data "VERSION:." --add-data "QT-NOTICES.txt:." --icon assets/app.ico --add-data "assets/app.ico:assets" --version-file build/version.txt --name ExcelMaster desktop.py
+Start-Process -Wait -PassThru .\dist\ExcelMaster.exe -ArgumentList '--self-test'
+```
+
+Собранный файл находится в папке dist. Успешная самопроверка возвращает код 0. При изменении VERSION в main [GitHub Actions](.github/workflows/windows.yml) собирает и проверяет EXE перед публикацией. Для сверки с SHA256SUMS.txt выполните в папке загрузки `Get-FileHash .\ExcelMaster.exe -Algorithm SHA256`.
+
+Начиная с версии 1.1.0 можно проверить, что загруженный EXE собран в этом репозитории. Выполните в папке загрузки команду [GitHub CLI](https://cli.github.com/).
+
+```powershell
+gh attestation verify .\ExcelMaster.exe --repo FDGOD1337/excelmaster --signer-workflow FDGOD1337/excelmaster/.github/workflows/windows.yml
+```
+
+Имя автора и номер версии видны в свойствах файла. У сборки нет сертификата Windows Authenticode.
+
+</details>

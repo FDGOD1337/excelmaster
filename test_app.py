@@ -74,6 +74,21 @@ class Integration(unittest.TestCase):
         self.a.write_text("sku,price,info\nX,0,=2+2\n", encoding="utf-8-sig")
         self.b.write_text("Цена\tАртикул\n20\tX\n", encoding="utf-8")
 
+    def test_conflicting_prices_and_similar_skus_in_export(self):
+        self.a.write_text("sku;price\n0017;2500\n17;650\n", encoding="utf-8-sig")
+        self.b.write_text(
+            'Артикул;Цена;Название, цвет\n'
+            '0017;2750,50;"Стойка, белая"\n'
+            '17;590;Кабель\n17;690;Кабель\n',
+            encoding="utf-8",
+        )
+        run(self.a, self.b, self.out)
+        book = load_workbook(self.out)
+        self.addCleanup(book.close)
+        self.assertEqual(list(book["Каталог"].values)[1:], [("0017", 2750.5), ("17", 650)])
+        self.assertEqual(book["Сводка"]["B5"].value, 1)
+        self.assertEqual(book["На проверку"].max_row, 4)
+
     def test_real_demo(self):
         a, b = DEMO / "catalog.xlsx", DEMO / "supplier.csv"
         original = a.read_bytes(), b.read_bytes()

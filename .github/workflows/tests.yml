@@ -16,4 +16,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v
+      - name: Verify all 10,000 catalog rows after export
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: python check_volume.py
       - run: python app.py demo/catalog.xlsx demo/supplier.csv result.xlsx

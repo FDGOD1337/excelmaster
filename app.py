@@ -8,7 +8,7 @@ from zipfile import BadZipFile
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException, IllegalCharacterError
 
-from reconcile import PRICE, SKU, parse_table, reconcile
+from reconcile import PRICE, SKU, clean, parse_table, reconcile
 from report import export
 
 
@@ -31,6 +31,32 @@ def csv_separator(stream):
     return matches[0]
 
 
+def xlsx_rows(sheet, filename):
+    # Exporters can leave a stale <dimension>. Stream actual rows once,
+    # without clipping data or expanding a sparse sheet to its declared size.
+    sheet.reset_dimensions()
+    width = None
+    for number, cells in enumerate(sheet.rows, 1):
+        values = []
+        for cell in cells:
+            if cell.data_type in ("f", "e"):
+                raise ValueError(f"{filename} — формула или ошибка в {cell.coordinate}. "
+                                 "Вставьте только значения")
+            values.append(cell.value)
+        if width is None:
+            while values and not clean(values[-1]):
+                values.pop()
+            width = len(values)
+        elif len(values) > width:
+            if any(map(clean, values[width:])):
+                raise ValueError(f"{filename} — данные без заголовка в строке {number}")
+            del values[width:]
+        elif values and len(values) < width:
+            values.extend([None] * (width - len(values)))
+        # Empty rows still count towards the source row numbers in the report.
+        yield tuple(values)
+
+
 def read(path):
     if path.suffix.lower() == ".csv":
         with path.open(encoding="utf-8-sig", newline="") as stream:
@@ -41,12 +67,7 @@ def read(path):
         try:
             if len(book.worksheets) != 1:
                 raise ValueError(f"{path.name} — нужен один лист")
-            for cells in book.worksheets[0].rows:
-                for c in cells:
-                    if c.data_type in ("f", "e"):
-                        raise ValueError(f"{path.name} — формула или ошибка в {c.coordinate}. "
-                                         "Вставьте только значения")
-                yield tuple(c.value for c in cells)
+            yield from xlsx_rows(book.worksheets[0], path.name)
         finally:
             book.close()
     else:

@@ -1,7 +1,9 @@
+import re
 import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 
@@ -73,6 +75,58 @@ class Integration(unittest.TestCase):
         self.b = self.root / "b.csv"
         self.a.write_text("sku,price,info\nX,0,=2+2\n", encoding="utf-8-sig")
         self.b.write_text("Цена\tАртикул\n20\tX\n", encoding="utf-8")
+
+    def with_dimension(self, source, ref):
+        """Change only the range hint, leaving the actual sheet data intact."""
+        path = self.root / "stale.xlsx"
+        with ZipFile(source) as src, ZipFile(path, "w") as dest:
+            for entry in src.infolist():
+                data = src.read(entry)
+                if entry.filename == "xl/worksheets/sheet1.xml":
+                    data, count = re.subn(br'<dimension ref="[^"]+"',
+                                          f'<dimension ref="{ref}"'.encode(), data)
+                    self.assertEqual(count, 1)
+                dest.writestr(entry, data)
+        return path
+
+    def test_stale_xlsx_dimension_keeps_the_whole_catalog(self):
+        for i, ref in enumerate(("A1", "A1:E3", "A1:XFD1048576")):
+            with self.subTest(ref=ref):
+                path = self.with_dimension(DEMO / "catalog.xlsx", ref)
+                result = run(path, DEMO / "supplier.csv", self.root / f"report-{i}.xlsx")
+                self.assertEqual([row[0] for row in result.catalog],
+                                 ["0017", "AU-02", "SD-64", "TR-01", "HD-10", "MIC-4"])
+                self.assertEqual([c.sku for c in result.changes if c.status == "Новый"],
+                                 ["LED-8"])
+
+    def test_xlsx_sparse_rows_keep_column_positions_and_line_numbers(self):
+        path = self.root / "sparse.xlsx"
+        book = Workbook()
+        book.active.append([" SKU ", "Price", "Note", "   "])
+        book.active.append(["X", 10])
+        book.active["A5"] = "Y"
+        book.active["C5"] = "Нет цены"
+        book.active["E5"] = " "
+        book.save(path)
+        result = run(path, self.b, self.out)
+        self.assertEqual(result.catalog, [("X", 20, None), ("Y", None, "Нет цены")])
+        self.assertEqual([issue.row.number for issue in result.issues], [5])
+
+    def test_xlsx_values_outside_declared_range_are_checked(self):
+        cases = (("=2+2", "D5"), ("#REF!", "D5"), (0, "без заголовка"))
+        for i, (value, message) in enumerate(cases):
+            with self.subTest(value=value):
+                source = self.root / "prices.xlsx"
+                output = self.root / f"report-{i}.xlsx"
+                book = Workbook()
+                book.active.append(["SKU", "Price"])
+                book.active.append(["X", 10])
+                book.active["D5"] = value
+                book.save(source)
+                path = self.with_dimension(source, "A1:B2")
+                with self.assertRaisesRegex(ValueError, message):
+                    run(self.a, path, output)
+                self.assertFalse(output.exists())
 
     def test_conflicting_prices_and_similar_skus_in_export(self):
         self.a.write_text("sku;price\n0017;2500\n17;650\n", encoding="utf-8-sig")
